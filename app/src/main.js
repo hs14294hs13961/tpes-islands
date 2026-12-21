@@ -1,12 +1,12 @@
 // 太平群島進入點：讀資料 → 蓋島 → 放人 → 掛介面 → 開始動畫。
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { CSS2DRenderer } from 'three/addons/CSS2DRenderer.js';
 import { SCHOOL, buildIslandList } from './data/islands.js';
 import { loadData } from './data/records.js';
 import { loadReading, readingRecords } from './data/reading.js';
 import { buildWorld } from './scene/world.js';
 import { createEnv } from './scene/env.js';
+import { createMapControls } from './scene/mapControls.js';
 import { createPeople } from './scene/people.js';
 import { loadCharacters } from './scene/characters.js';
 import { createLabels } from './ui/labels.js';
@@ -22,7 +22,7 @@ import { createGameOverlay } from './ui/gameOverlay.js';
 import { loadSocial } from './data/social.js';
 import { createMusic } from './audio/music.js';
 import { liveMode } from './scene/env.js';
-import { GLOW } from './scene/kit.js';
+import { GLOW, HEX } from './scene/kit.js';
 
 const mobile = matchMedia('(max-width: 760px)').matches;
 const stage = document.getElementById('stage');
@@ -32,6 +32,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // 建築和樹都不動，影子不用每張畫面重算，見動畫迴圈
 renderer.toneMapping = THREE.NeutralToneMapping;
 stage.appendChild(renderer.domElement);
 
@@ -41,57 +42,66 @@ labelRenderer.setSize(innerWidth, innerHeight);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(mobile ? 40 : 32, innerWidth / innerHeight, 1, 1200);
 
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.dampingFactor = 0.08;
-controls.minDistance = 22;
-controls.maxDistance = 380;
-controls.maxPolarAngle = 1.25;
-controls.screenSpacePanning = false;
-// 操作像地圖：一根手指（滑鼠左鍵）拖曳＝移動位置，兩根手指（滑鼠右鍵、或按住 Shift 拖曳）＝轉方向，
-// 滾輪或兩指縮放會朝游標的位置拉近。原本拖曳只能轉方向，卡在一個地方就很難移到別的島。
-controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
-controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
-controls.zoomToCursor = true;
-controls.panSpeed = 1.15;
+// 操作方式（拖曳移動、右鍵轉角度、觸控板、鍵盤）都在 scene/mapControls.js
+const controls = createMapControls(camera, renderer.domElement, { overlay: document.getElementById('labels') });
 
 const [data, reading] = await Promise.all([loadData(), loadReading()]);
 reading.recordCount = readingRecords(data, reading).length;
 const islands = buildIslandList(data.currentYear, data, reading);
 const world = buildWorld(scene, islands);
-const env = createEnv(scene, { lamps: world.lamps, haloMat: world.haloMat, mobile });
 const people = createPeople(scene, world.clusters, { onTalk: (p) => talkTo(p) });
 loadCharacters(people.upgrade); // 不等模型，先讓島浮出來，下載好的島民再換裝
 
 // ── 鏡頭 ─────────────────────────────────────────────
 
+// 島會越長越大，全景的位置和距離要照現在每座島的實際範圍算
+const main = world.clusters.filter((c) => !c.small);
 const bounds = new THREE.Box3();
-world.clusters.filter((c) => !c.small).forEach((c) => bounds.expandByPoint(c.center));
+main.forEach((c) => c.tiles.forEach((t) => bounds.expandByPoint(t.pos)));
+bounds.expandByScalar(HEX);
+const size = bounds.getSize(new THREE.Vector3());
+const extent = Math.max(size.x, size.z) / 2; // 群島半徑
 const home = { target: bounds.getCenter(new THREE.Vector3()).setY(0), dist: 175, polar: 0.82 };
-home.target.z += 12; // 校園島最南端的校門要露在下方訊息框之上
 
-// 直式手機畫面窄，鏡頭要拉遠到左右的島都放得進來
+/** 找最近、又能把所有島放進畫面的距離；上下要留給標題列和工具列。 */
 function fitHome() {
-  const halfWidth = (bounds.max.x - bounds.min.x) / 2 + 14;
-  const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
-  home.dist = Math.min(controls.maxDistance, Math.max(175, halfWidth / Math.tan(hfov / 2)));
+  const up = Math.sin(home.polar), back = Math.cos(home.polar); // 地面往前一公尺，在畫面上的高度與深度變化
+  const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const tanX = tanY * camera.aspect;
+  const portrait = camera.aspect < 0.8;
+  const top = portrait ? 0.6 : 0.74, bottom = portrait ? 0.66 : 0.76, side = portrait ? 1.15 : 0.94; // 手機直式很窄，最外側的島允許超出一點點，不然全部縮得太小
+  // 地面上的點 z（相對視線中心 rel）：畫面高度＝ -rel·back / ((d - rel·up)·tanY)。
+  // 由此反推上緣、下緣剛好貼齊時，視線中心各要放在哪裡；下緣的位置不超過上緣的，就代表放得下
+  const solve = (d) => {
+    const tzTop = bounds.min.z + (d * top * tanY) / (back - top * tanY * up);
+    const tzBottom = bounds.max.z - (d * bottom * tanY) / (back + bottom * tanY * up);
+    const tz = (tzTop + tzBottom) / 2;
+    const nearDepth = d - (bounds.max.z - tz) * up; // 最靠近鏡頭的那一排最寬
+    return { ok: tzBottom <= tzTop && nearDepth * tanX * side >= size.x / 2, tz };
+  };
+  let d = 120;
+  while (d < 1000 && !solve(d).ok) d += 5;
+  home.dist = d;
+  home.target.set((bounds.min.x + bounds.max.x) / 2, 0, solve(d).tz);
+  controls.maxDistance = Math.max(380, d * 1.35);
+  camera.far = Math.max(1200, controls.maxDistance * 4);
+  camera.updateProjectionMatrix();
 }
 fitHome();
+const margin = 25; // 視線中心可以移到最外圈的島再多一點
+const all = new THREE.Box3();
+world.clusters.forEach((c) => all.expandByPoint(c.center));
+all.union(bounds);
+controls.bounds = { minX: all.min.x - margin, maxX: all.max.x + margin, minZ: all.min.z - margin, maxZ: all.max.z + margin };
+const env = createEnv(scene, { lamps: world.lamps, haloMat: world.haloMat, mobile, extent, center: home.target, viewDist: home.dist });
 
-let fly = null;
 function flyTo(target, dist, polar = 0.9, azimuth = null) {
-  const offset = camera.position.clone().sub(controls.target);
-  const sph = new THREE.Spherical().setFromVector3(offset);
-  const toPos = target.clone().add(new THREE.Vector3().setFromSphericalCoords(dist, polar, azimuth ?? sph.theta));
-  fly = { t: 0, fromPos: camera.position.clone(), toPos, fromTarget: controls.target.clone(), toTarget: target.clone() };
+  controls.flyTo(target, dist, polar, azimuth);
 }
 
 function goHome(instant = false) {
-  const pos = home.target.clone().add(new THREE.Vector3().setFromSphericalCoords(home.dist, home.polar, 0));
-  if (instant) {
-    camera.position.copy(pos);
-    controls.target.copy(home.target);
-  } else flyTo(home.target, home.dist, home.polar, 0);
+  if (instant) controls.jumpTo(home.target, home.dist, home.polar, 0);
+  else flyTo(home.target, home.dist, home.polar, 0);
 }
 goHome(true);
 
@@ -136,7 +146,6 @@ const hud = createHud({
   getSocial: () => social,
   onBird: (on) => {
     if (on) {
-      controls.minPolarAngle = 0;
       flyTo(home.target, home.dist * 1.25, 0.02, 0);
     } else goHome();
   },
@@ -182,10 +191,12 @@ function birdOff() {
 // 點地面也能選格子（拖曳移動時不算點擊）
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
-let down = null;
-renderer.domElement.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; fly = null; });
+let down = false;
+renderer.domElement.addEventListener('pointerdown', (e) => { down = e.button === 0; });
 renderer.domElement.addEventListener('pointerup', (e) => {
-  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+  const click = down && !controls.dragged;
+  down = false;
+  if (!click) return;
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
   if (qchick.hit(ray)) { guide.menu(); return; }
@@ -199,6 +210,16 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   pick({ cluster: c, tile: c.tiles[tile] });
 });
 
+// 畫面右側的按鈕：按住就一直轉、一直縮放，放開就停
+document.querySelectorAll('[data-move]').forEach((b) => {
+  const action = b.dataset.move;
+  const stop = () => controls.hold(action, false);
+  b.addEventListener('pointerdown', (e) => { if (e.button === 0) controls.hold(action, true); });
+  for (const t of ['pointerup', 'pointerleave', 'pointercancel', 'blur']) b.addEventListener(t, stop);
+  b.addEventListener('contextmenu', (e) => e.preventDefault()); // 平板長按不要跳選單
+  b.addEventListener('click', (e) => { if (e.detail === 0) { controls.hold(action, true); setTimeout(stop, 220); } }); // 用鍵盤按
+});
+
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -210,34 +231,20 @@ addEventListener('resize', () => {
 // ── 動畫 ─────────────────────────────────────────────
 
 const clock = new THREE.Clock();
+let frame = 0;
 let simTime = 0;
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 const viewerEl = document.getElementById('viewer');
+const eggModalEl = document.getElementById('egg-modal');
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   music.pause(!viewerEl.hidden); // 看作品時（可能有影片）音樂先停
+  controls.enabled = viewerEl.hidden && !games.isOpen && eggModalEl.hidden;
   if (!viewerEl.hidden || games.isOpen) return; // 看成果、玩小遊戲時 3D 先停，手機才不會同時撐兩邊
   if (!paused) simTime += dt;
 
-  if (fly) {
-    fly.t = Math.min(1, fly.t + dt / 1.3);
-    const k = ease(fly.t);
-    camera.position.lerpVectors(fly.fromPos, fly.toPos, k);
-    controls.target.lerpVectors(fly.fromTarget, fly.toTarget, k);
-    if (fly.t >= 1) {
-      fly = null;
-      if (!document.getElementById('btn-bird').classList.contains('on')) controls.minPolarAngle = 0.15;
-    }
-  }
-  // 不能移出群島範圍；鏡頭跟著一起退回來，視角才不會在邊界被擠歪
-  const tx = THREE.MathUtils.clamp(controls.target.x, -110, 110), tz = THREE.MathUtils.clamp(controls.target.z, -100, 100);
-  camera.position.x += tx - controls.target.x;
-  camera.position.z += tz - controls.target.z;
-  controls.target.x = tx;
-  controls.target.z = tz;
-  controls.update();
+  controls.update(dt);
 
   env.update(dt, simTime);
   if (!paused) people.update(dt, simTime);
@@ -248,6 +255,8 @@ renderer.setAnimationLoop(() => {
   GLOW.fire.emissiveIntensity = 0.7 + Math.sin(simTime * 9) * 0.15;
   labels.update(camera, showNames, people.tags);
 
+  // 影子每 10 張畫面更新一次（日夜變化夠用）；太平Q喵跑出來時改成每 2 張，牠的影子才跟得上
+  renderer.shadowMap.needsUpdate = frame++ % (qcat.visible ? 2 : 10) === 0;
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
 });

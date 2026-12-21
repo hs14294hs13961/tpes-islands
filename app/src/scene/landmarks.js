@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { box, cyl, cone, ball, torus, roof, windows, tree, plumTree, xiancao, lamp, bench, flag, GLOW } from './kit.js';
 import { gate, court, campus, stage as campusStage, treehouse, pond, paddy, coop, readingCorner } from './campus.js';
 import { bookHall, bookShelves, quizBooth, newsstand, sheetHut, familyStage, readingGallery } from './reading.js';
+import { SCENES, PROPS, showcase, meadow } from './themeScenes.js';
 
 const WALL = 0xf8e8cf;
 const WALL_WHITE = 0xfbf3e4;
@@ -233,9 +234,9 @@ export const LANDMARKS = {
     cone(g, 0.3, 0.4, 6, 0xf0b429, 0, 1.4, -0.3);
   },
 
-  meadow(g, rnd) {
-    for (let i = 0; i < 4; i++) tree(g, (rnd() - 0.5) * 3.5, (rnd() - 0.5) * 3, 0.9 + rnd() * 0.4);
-  },
+  showcase, meadow,
+  // 內容主題的布景（AI、閱讀、防災……），長相在 themeScenes.js
+  theme: (g, rnd, tile) => (SCENES[tile.theme] || showcase)(g),
 };
 
 function scarecrow(g, x, z) {
@@ -318,6 +319,13 @@ export function decorate(g, tile, rnd) {
   if (tile.ground === 'lawn' && rnd() < 0.6) {
     const b = corners[treeCount + 1];
     xiancao(g, Math.cos(b) * 4.0, Math.sin(b) * 4.0, 1.2);
+  }
+  // 最後一個角落一定空著，放內容主題的小布景
+  if (PROPS[tile.prop]) {
+    const p = new THREE.Group();
+    p.position.set(Math.cos(corners[5]) * 4.0, 0, Math.sin(corners[5]) * 4.0);
+    PROPS[tile.prop](p);
+    g.add(p);
   }
   return lamps;
 }

@@ -101,7 +101,7 @@ export function createQCat(scene, { camera }) {
       body.add(gltf.scene);
       cat.add(body);
       gltf.scene.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-      parts = { cat, body, head: body, tail: null };
+      parts = { cat, body, head: null, tail: null }; // 3D 模型的頭不能單獨動
       root.add(cat);
     }, undefined, () => {});
   }
@@ -151,6 +151,7 @@ export function createQCat(scene, { camera }) {
       return true;
     },
     get hiding() { return !!home && !out; },
+    get visible() { return root.visible; },
     /** 讀檔用：上次已經餵飽了，直接乖乖待在碗旁邊。 */
     settle() {
       calm = true;
@@ -208,7 +209,10 @@ export function createQCat(scene, { camera }) {
         parts.body.rotation.x = 0.45 + Math.sin(t * 14) * 0.08;
       } else {
         parts.body.rotation.x *= 0.9;
-        parts.head.rotation.z = speed > 0 ? 0 : Math.sin(t * 1.3) * 0.12; // 坐著時歪頭
+        const look = speed > 0 ? 0 : Math.sin(t * 1.3);
+        // 坐著時：暫代貓歪頭；3D 模型沒有分開的頭，改成左右看，不然整隻會歪一邊
+        if (parts.head) parts.head.rotation.z = look * 0.12;
+        else parts.body.rotation.y = THREE.MathUtils.damp(parts.body.rotation.y, look * 0.35, 6, dt);
       }
       if (parts.tail) parts.tail.rotation.y = Math.sin(t * (speed > 0 ? 9 : 3)) * 0.35; // 搖尾巴
     },

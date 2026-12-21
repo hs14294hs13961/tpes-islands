@@ -1,6 +1,7 @@
 // 畫面上的介面：品牌卡、統計數字、時段、工具列、小管家、格子資訊卡。
 import { taipeiClock } from '../scene/env.js';
 import { recordsFor, countView } from '../data/records.js';
+import { PER_LEVEL } from '../data/islandGrowth.js';
 import { createReadingPanel } from './readingPanel.js';
 import { createComments } from './comments.js';
 
@@ -202,6 +203,7 @@ export function createHud({ school, data, reading, residents, onGo, onTime, onTo
     const bits = [];
     const list = recordsFor(data, { cluster, tile });
     if (list.length) bits.push(`${list.length} 件成果`);
+    if (cluster.level && !tile) bits.push(`第 ${cluster.level} 級島，再 ${PER_LEVEL - (cluster.total % PER_LEVEL)} 件升級`);
     if (cluster.sub) bits.push(cluster.sub);
     $('info-meta').textContent = bits.join('・');
     $('info-desc').textContent = tile?.desc || cluster.tagline || '';

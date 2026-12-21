@@ -55,31 +55,36 @@ function glowTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-export function createEnv(scene, { lamps, haloMat, mobile }) {
+/** extent：群島半徑；center：群島中心；viewDist：全景時鏡頭的距離。島長大後，影子、淺灘和霧的範圍要跟著放大。 */
+export function createEnv(scene, { lamps, haloMat, mobile, extent = 85, center = new THREE.Vector3(), viewDist = 175 }) {
+  const reach = extent + 14;
+  const fogNear = Math.max(320, viewDist * 1.6), fogFar = fogNear * 2.25;
   const hemi = new THREE.HemisphereLight(0xffffff, 0x777777, 2);
   scene.add(hemi);
 
   const sun = new THREE.DirectionalLight(0xffffff, 2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
-  Object.assign(sun.shadow.camera, { left: -95, right: 95, top: 95, bottom: -95, near: 10, far: 400 });
+  Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 10, far: 260 + reach * 1.6 });
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.04;
+  sun.target.position.copy(center);
   scene.add(sun, sun.target);
 
-  scene.fog = new THREE.Fog(0x7fb3b8, 320, 720);
+  scene.fog = new THREE.Fog(0x7fb3b8, fogNear, fogFar);
   scene.background = new THREE.Color(0xcfe9ee);
 
   const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(1400, 1400, 1, 1),
+    new THREE.PlaneGeometry(fogFar * 2.2, fogFar * 2.2, 1, 1),
     new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
+        uReach: { value: extent / 85 },
         uDeep: { value: new THREE.Color() },
         uShallow: { value: new THREE.Color() },
         uFog: { value: new THREE.Color() },
-        uFogNear: { value: 320 },
-        uFogFar: { value: 720 },
+        uFogNear: { value: fogNear },
+        uFogFar: { value: fogFar },
       },
       vertexShader: /* glsl */ `
         varying vec3 vWorld;
@@ -94,11 +99,11 @@ export function createEnv(scene, { lamps, haloMat, mobile }) {
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uDeep, uShallow, uFog;
-        uniform float uFogNear, uFogFar;
+        uniform float uFogNear, uFogFar, uReach;
         varying vec3 vWorld;
         varying float vDist;
         void main() {
-          float r = length(vWorld.xz * vec2(0.8, 1.0));
+          float r = length(vWorld.xz * vec2(0.8, 1.0)) / uReach;
           vec3 c = mix(uShallow, uDeep, smoothstep(25.0, 150.0, r));
           float n = sin(vWorld.x * 0.11 + uTime * 0.6) * sin(vWorld.z * 0.13 - uTime * 0.5)
                   + 0.5 * sin((vWorld.x + vWorld.z) * 0.21 + uTime * 0.9);
@@ -161,7 +166,7 @@ export function createEnv(scene, { lamps, haloMat, mobile }) {
     hemi.intensity = cur.hemi;
     sun.color.copy(cur.sun);
     sun.intensity = cur.sunI;
-    sun.position.setFromSphericalCoords(260, Math.PI / 2 - cur.sunEl, cur.sunAz);
+    sun.position.setFromSphericalCoords(200 + reach * 0.65, Math.PI / 2 - cur.sunEl, cur.sunAz).add(sun.target.position);
     const u = water.material.uniforms;
     u.uTime.value = time;
     u.uDeep.value.copy(cur.deep);

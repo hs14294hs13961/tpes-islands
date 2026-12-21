@@ -1,6 +1,7 @@
 // 場景裡的太平G米花。模型沒有骨架，動作全部用程式做：飄浮、跳躍壓扁、轉身面向鏡頭，
 // 翅膀則在頂點著色器裡繞肩膀擺動。平常停在目前這座島外的海面上（全景時在右下角），說話時才飛到畫面右側。
-// 停下來時整隻正面朝鏡頭、順著鏡頭的「上」站直：鏡頭是斜斜往下看的，照世界的「上」站會在畫面邊緣歪一邊。
+// 不管停著、飛行還是鏡頭在動，永遠順著鏡頭的「上」站直、正面朝鏡頭，只會左右轉身，不會歪倒：
+// 鏡頭是斜斜往下看的，照世界的「上」站，或照飛行方向轉整隻，看起來都會歪一邊。
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/GLTFLoader.js';
 
@@ -43,7 +44,13 @@ export function createQChick(scene, { camera, controls }) {
   const camUp = new THREE.Vector3();
   const lookM = new THREE.Matrix4();
   const faceQ = new THREE.Quaternion();
+  const turnQ = new THREE.Quaternion();
+  const camMove = new THREE.Matrix4();
+  const camPrev = new THREE.Matrix4(); // 上一個畫面的鏡頭（反矩陣）
+  const right = new THREE.Vector3();
   const UP = new THREE.Vector3(0, 1, 0);
+  let turn = 0; // 目前左右轉身的角度，0＝正對鏡頭
+  let prevDist = 0;
   let mesh = null;
   let hasAnchor = false;
   let speaking = false;
@@ -100,7 +107,14 @@ export function createQChick(scene, { camera, controls }) {
       if (!arrived) { // 第一次現身：從上方飛進來
         root.position.copy(goal).setY(goal.y + 30);
         arrived = true;
+      } else if (speaking || !hasAnchor) {
+        // 停在畫面角落時跟著鏡頭一起走：拖曳、轉角度、縮放都不會被甩開，也就不用飛著追回來
+        camMove.copy(camera.matrixWorld).multiply(camPrev);
+        root.position.applyMatrix4(camMove);
+        root.position.sub(camera.position).multiplyScalar(dist / prevDist).add(camera.position);
       }
+      camPrev.copy(camera.matrixWorld).invert();
+      prevDist = dist;
       if (still) {
         root.position.copy(goal);
         vel.set(0, 0, 0);
@@ -116,13 +130,13 @@ export function createQChick(scene, { camera, controls }) {
       const speed = vel.length();
       const moving = THREE.MathUtils.clamp(speed / 12, 0, 1);
 
-      // 轉身：飛行時看前進方向；停下來整隻正面朝鏡頭，並順著鏡頭的「上」站直，在畫面哪裡都不歪（模型正面朝 +z）
-      if (moving > 0.35) faceQ.setFromAxisAngle(UP, Math.atan2(vel.x, vel.z));
-      else {
-        camUp.copy(UP).applyQuaternion(camera.quaternion);
-        faceQ.setFromRotationMatrix(lookM.lookAt(camera.position, root.position, camUp));
-      }
-      root.quaternion.slerp(faceQ, Math.min(1, dt * 6));
+      // 轉身：整隻順著鏡頭站直、正面朝鏡頭（模型正面朝 +z），飛行時再往飛的那一側轉一點
+      camUp.copy(UP).applyQuaternion(camera.quaternion);
+      faceQ.setFromRotationMatrix(lookM.lookAt(camera.position, root.position, camUp));
+      right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      const side = speed > 0.5 ? vel.dot(right) / speed : 0;
+      turn = THREE.MathUtils.damp(turn, side * moving * 0.7, 6, dt);
+      root.quaternion.copy(faceQ).multiply(turnQ.setFromAxisAngle(UP, turn));
 
       if (still) {
         wing.value = 0;
@@ -138,8 +152,7 @@ export function createQChick(scene, { camera, controls }) {
       const stretch = 1 + arc * 0.1 - land * 0.16;
       body.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
       body.position.y = arc * 0.55 + Math.sin(t * 1.9) * 0.09;
-      body.rotation.z = speaking ? Math.sin(t * 2.4) * 0.07 : 0; // 說話時輕輕搖，平常站直不歪
-      body.rotation.x = 0.3 * moving; // 飛行時微微前傾
+      body.rotation.y = speaking ? Math.sin(t * 2.4) * 0.12 : 0; // 說話時左右轉一轉，不左右歪
 
       // 翅膀：飛行快拍、說話輕拍、平常小幅度
       const beat = moving > 0.1 ? 15 : speaking ? 6 : 2.2;
