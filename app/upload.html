@@ -21,6 +21,9 @@
   .file .msg { grid-column: 1 / -1; font-size: 13px; color: #6f645d; }
   .file .msg.warn { color: #c0392b; font-weight: 600; }
   .file .msg.ok { color: #2f7d3a; font-weight: 600; }
+  .file .swap { grid-column: 1 / -1; padding: 8px 10px; font-size: 13px; background: #fdf1d6; border-radius: 8px; }
+  .file select.need { border-color: #c0392b; }
+  #months { font-size: 14px; }
   .confirm { display: block; margin: 14px 0; padding: 10px 12px; background: #fdf1d6; border-radius: 10px; }
   #error { color: #c0392b; font-weight: 600; }
   [hidden] { display: none !important; }
@@ -37,6 +40,7 @@
   </form>
   <p id="error" role="alert"></p>
   <section id="work" hidden>
+    <p id="months"></p>
     <label id="drop">把檔案拖到這裡，或點一下選檔（可一次選很多個）
       <input id="pick" type="file" multiple hidden>
     </label>
@@ -44,6 +48,7 @@
     <div id="actions" hidden>
       <label class="confirm"><input id="ok" type="checkbox"> 我確認這些檔案<b>沒有學生姓名、學生照片、問題卡答案</b>。上傳後知道連結的人都能看。</label>
       <button id="send" disabled>開始上傳</button>
+      <p id="stuck"></p>
       <p id="done" role="status"></p>
     </div>
   </section>
@@ -52,28 +57,49 @@
 import { SCHOOL } from './src/data/islands.js';
 
 const KINDS = [['booklist', '書單'], ['trifold', '三折頁'], ['report', '月報'], ['slides', '開閉幕簡報'], ['worksheet', '學習單'], ['extra', '延伸資源'], ['skip', '不上傳']];
+const KIND_NAME = Object.fromEntries(KINDS);
+const MONTH_KINDS = ['booklist', 'trifold', 'report', 'slides']; // 這幾種一個月只有一個位置，再傳就會換掉
+const ALLOWED = /[.](pdf|docx?|pptx?|jpe?g|png)$/i;
+const NO_REPLY = '沒有收到學校端的回應';
 const $ = (id) => document.getElementById(id);
 let code = '';
 let months = [];
 let maxMb = 35;
+let current = null; // 內容表目前已經有的連結；null＝查不到
 const items = [];
 
 // 不帶登入資訊送出：不管瀏覽器登入幾個 Google 帳號都不受影響
 async function post(body) {
-  const res = await fetch(SCHOOL.readingApiUrl, {
-    method: 'POST',
-    credentials: 'omit',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ code, ...body }),
-  });
-  const data = await res.json().catch(() => { throw new Error('學校端還沒更新到最新版，請重新部署 Apps Script'); });
+  let res;
+  try {
+    res = await fetch(SCHOOL.readingApiUrl, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ code, ...body }),
+    });
+  } catch {
+    throw new Error(NO_REPLY);
+  }
+  const data = await res.json().catch(() => { throw new Error(`學校端回應異常（代碼 ${res.status}）`); });
   if (!data.ok) throw new Error(data.error);
   return data;
 }
 
+/** 內容表目前有哪些檔案，用來提醒「會換掉舊的」。查不到不擋上傳，改成每一份都請人確認。 */
+async function loadCurrent() {
+  try {
+    const res = await fetch(`${SCHOOL.readingApiUrl}?api=reading`, { credentials: 'omit' });
+    const data = await res.json();
+    current = Array.isArray(data.months) && Array.isArray(data.worksheets) ? data : null;
+  } catch {
+    current = null;
+  }
+}
+
 /** 從檔名猜種類；有疑慮的一律預設不上傳，要人工改才會傳。 */
 function guess(n) {
-  if (!/[.](pdf|docx?|pptx?|jpe?g|png)$/i.test(n)) return { kind: 'skip', warn: '這種檔案不能上傳' };
+  if (!ALLOWED.test(n)) return { kind: 'skip' };
   if (/答案|編號|全校成果|提問方向|姓名|名單/.test(n)) return { kind: 'skip', warn: '可能有學生資料或答案，預設不上傳。確認沒問題再改種類。' };
   if (/得報/.test(n)) return { kind: 'skip', note: '得報文章放連結就好，不放檔案。' };
   if (/問題卡/.test(n)) return { kind: 'skip', note: '問題卡題目已在內容表，不用上傳。' };
@@ -85,10 +111,16 @@ function guess(n) {
   return { kind: 'extra' };
 }
 
+/** 檔名寫的月份；沒寫就回 null。 */
+function monthInName(n) {
+  const m = n.normalize('NFKC').match(/(\d{1,2})\s*月/);
+  return m ? Number(m[1]) : null;
+}
+
+/** 檔名的月份對到內容表的哪一列。對不到就留空給人選，絕對不要猜：猜錯會蓋掉別的月份。 */
 function guessMonth(n) {
-  const m = n.match(/(\d{1,2})\s*月/);
-  const hit = m ? months.map((x) => x.month).lastIndexOf(Number(m[1])) : -1;
-  return hit >= 0 ? hit : months.length - 1;
+  const hit = months.map((x) => x.month).lastIndexOf(monthInName(n));
+  return hit >= 0 ? String(hit) : '';
 }
 
 function select(options, value) {
@@ -103,33 +135,110 @@ function select(options, value) {
   return s;
 }
 
-function refresh() {
-  const any = items.some((i) => i.kind.value !== 'skip' && !i.done);
-  $('actions').hidden = !items.length;
-  $('send').disabled = !any || !$('ok').checked;
+const baseName = (n) => n.trim().replace(/\.[^.]+$/, '');
+const monthOf = (it) => (it.month.value === '' ? null : months[Number(it.month.value)]);
+
+/** 這個檔案會寫到內容表的哪個位置（同一個位置只留最後傳的那份）。規則和學校端 writeLink_ 一致。 */
+function slotOf(it) {
+  const kind = it.kind.value;
+  const m = monthOf(it);
+  if (kind === 'worksheet') return `學習單 ${(it.file.name.match(/[一二中高]年級/) || [it.file.name])[0]}`;
+  if (!m) return '';
+  return `${m.term}・${m.month} 月的${KIND_NAME[kind]}${kind === 'extra' ? `「${baseName(it.file.name)}」` : ''}`;
 }
+
+/** 那個位置現在有沒有檔案。 */
+function hasOld(it) {
+  if (usedSlots.has(slotOf(it))) return true;
+  if (!current) return false;
+  const kind = it.kind.value;
+  if (kind === 'worksheet') {
+    const level = (it.file.name.match(/[一二中高]年級/) || [])[0];
+    return !!level && current.worksheets.some((w) => w.url && w.name.includes(level));
+  }
+  const m = monthOf(it);
+  const row = m && current.months.find((x) => x.term === m.term && x.month === m.month);
+  if (!row) return false;
+  return kind === 'extra' ? row.extras.some((x) => x.name === baseName(it.file.name)) : !!row.links[kind];
+}
+
+/** 檢查一個檔案：stop＝不能傳的原因，ask＝要打勾確認才能傳的事。 */
+function check(it) {
+  const kind = it.kind.value;
+  const { name, size } = it.file;
+  if (!ALLOWED.test(name)) return { stop: '這種檔案不能上傳，只收 PDF、Word、PowerPoint、JPG、PNG。' };
+  if (size > maxMb * 1048576) return { stop: `超過 ${maxMb} MB，傳不上去，請先壓縮。` };
+  if (kind === 'skip') return {};
+  const written = monthInName(name);
+  if (kind !== 'worksheet' && !monthOf(it)) {
+    return { stop: written && !months.some((m) => m.month === written)
+      ? `檔名是 ${written} 月，但內容表還沒有 ${written} 月。請先在內容表的「主題月」加一列 ${written} 月（主題、開始日、結束日都要填），再重新整理這一頁。`
+      : '看不出是哪個月的檔案，請選月份。' };
+  }
+  const slot = slotOf(it);
+  if (items.some((o) => o !== it && !o.done && o.kind.value !== 'skip' && slotOf(o) === slot)) {
+    return { stop: `這批有兩份以上都是${slot}，只會留下最後一份。請合併成一份，或把其中一份改成「延伸資源」或「不上傳」。` };
+  }
+  const ask = [];
+  if (kind !== 'worksheet' && written && written !== monthOf(it).month) ask.push(`檔名寫 ${written} 月，但要放到 ${monthOf(it).month} 月`);
+  if (hasOld(it)) ask.push(`${slot}已經有檔案，網站會換成這一份`);
+  else if (!current && MONTH_KINDS.includes(kind)) ask.push(`查不到${slot}現在有沒有檔案，如果有會被換掉`);
+  return { ask: ask.join('；') };
+}
+
+function refresh() {
+  let ready = 0;
+  let stuck = 0;
+  items.forEach((it) => {
+    if (it.done) return;
+    const kind = it.kind.value;
+    const r = check(it);
+    it.month.disabled = kind === 'worksheet' || kind === 'skip';
+    it.month.classList.toggle('need', !it.month.disabled && it.month.value === '');
+    // 要確認的事變了，之前打的勾就不算
+    if (it.asked !== (r.ask || '')) { it.asked = r.ask || ''; it.swap.checked = false; }
+    it.swapRow.hidden = !r.ask;
+    it.swapText.textContent = ` ${r.ask || ''}。確定要這樣傳`;
+    it.msg.className = `msg${r.stop || it.failed || it.hint.warn ? ' warn' : ''}`;
+    it.msg.textContent = [r.stop, it.failed, r.stop ? '' : it.hint.warn || it.hint.note].filter(Boolean).join(' ');
+    it.ok = kind !== 'skip' && !r.stop && (!r.ask || it.swap.checked);
+    if (it.ok) ready += 1;
+    else if (kind !== 'skip') stuck += 1;
+  });
+  $('actions').hidden = !items.length;
+  $('send').disabled = sending || !ready || !$('ok').checked;
+  $('send').textContent = ready ? `開始上傳（${ready} 個）` : '開始上傳';
+  $('stuck').textContent = stuck ? `有 ${stuck} 個檔案還要處理，這次不會傳。` : '';
+}
+
+const usedSlots = new Set(); // 這次已經傳過的位置
+let sending = false;
 
 function add(files) {
   [...files].forEach((file) => {
-    const g = guess(file.name);
+    const hint = guess(file.name);
     const row = document.createElement('div');
     row.className = 'file';
     const name = document.createElement('span');
     name.className = 'name';
     name.textContent = file.name;
-    const month = select(months.map((m, i) => [i, m.label]), guessMonth(file.name));
-    const kind = select(KINDS, g.kind);
+    const month = select([['', '請選月份'], ...months.map((m, i) => [i, m.label])], guessMonth(file.name));
+    month.setAttribute('aria-label', '月份');
+    const kind = select(KINDS, hint.kind);
+    kind.setAttribute('aria-label', '種類');
     const msg = document.createElement('span');
-    const big = file.size > maxMb * 1048576;
-    if (big) kind.value = 'skip';
-    msg.className = `msg${g.warn || big ? ' warn' : ''}`;
-    msg.textContent = big ? `超過 ${maxMb} MB，傳不上去，請先壓縮。` : (g.warn || g.note || '');
-    const sync = () => { month.disabled = kind.value === 'worksheet' || kind.value === 'skip'; refresh(); };
-    kind.addEventListener('change', sync);
-    row.append(name, month, kind, msg);
+    const swapRow = document.createElement('label');
+    swapRow.className = 'swap';
+    const swap = document.createElement('input');
+    swap.type = 'checkbox';
+    const swapText = document.createElement('span');
+    swapRow.append(swap, swapText);
+    row.append(name, month, kind, msg, swapRow);
     $('list').append(row);
-    items.push({ file, month, kind, msg, done: false });
-    sync();
+    const it = { file, month, kind, msg, swap, swapRow, swapText, hint, asked: '', failed: '', ok: false, done: false };
+    [month, kind].forEach((el) => el.addEventListener('change', () => { it.failed = ''; refresh(); }));
+    swap.addEventListener('change', refresh);
+    items.push(it);
   });
   refresh();
 }
@@ -147,13 +256,16 @@ $('login').addEventListener('submit', async (e) => {
   $('enter').disabled = true;
   code = $('code').value;
   try {
-    const info = await post({ action: 'info' });
+    const [info] = await Promise.all([post({ action: 'info' }), loadCurrent()]);
     months = info.months;
     maxMb = info.maxMb;
+    $('months').textContent = months.length
+      ? `內容表目前有：${months.map((m) => `${m.month} 月`).join('、')}。要傳其他月份，請先在內容表的「主題月」加一列。`
+      : '內容表的「主題月」還沒有任何月份，請先加一列。';
     $('login').hidden = true;
     $('work').hidden = false;
   } catch (err) {
-    $('error').textContent = err.message === 'Failed to fetch' ? '連不上學校端，請稍後再試' : err.message;
+    $('error').textContent = err.message === NO_REPLY ? '連不上學校端，請稍後再試' : err.message;
   }
   $('enter').disabled = false;
 });
@@ -166,12 +278,15 @@ drop.addEventListener('drop', (e) => add(e.dataTransfer.files));
 $('ok').addEventListener('change', refresh);
 
 $('send').addEventListener('click', async () => {
-  const todo = items.filter((i) => i.kind.value !== 'skip' && !i.done);
+  const todo = items.filter((i) => i.ok && !i.done);
+  sending = true;
   $('send').disabled = true;
   $('done').textContent = '';
+  // 傳的途中不能再改，免得送出去的和畫面上的不一樣
+  todo.forEach((it) => { it.kind.disabled = true; it.month.disabled = true; it.swap.disabled = true; });
   let fails = 0;
   for (const it of todo) {
-    const m = months[Number(it.month.value)] || {};
+    const m = monthOf(it) || {};
     it.msg.className = 'msg';
     it.msg.textContent = '上傳中…';
     try {
@@ -180,17 +295,23 @@ $('send').addEventListener('click', async () => {
         file: { name: it.file.name, mimeType: it.file.type || 'application/octet-stream', base64: await base64(it.file), kind: it.kind.value, term: m.term, month: m.month },
       });
       it.done = true;
-      it.kind.disabled = true;
-      it.month.disabled = true;
+      usedSlots.add(slotOf(it));
+      it.swapRow.hidden = true;
       it.msg.className = `msg ${r.warning ? 'warn' : 'ok'}`;
-      it.msg.textContent = r.warning || '完成，連結已填入內容表';
+      it.msg.textContent = r.warning || `完成，已放到${slotOf(it)}`;
     } catch (err) {
       fails += 1;
+      it.failed = err.message === NO_REPLY || err.message.startsWith('學校端回應異常')
+        ? `失敗：${err.message}。檔案有可能其實已經傳到，請等一下到閱讀島看看，沒有再重傳。`
+        : `失敗：${err.message}`;
       it.msg.className = 'msg warn';
-      it.msg.textContent = `失敗：${err.message}`;
+      it.msg.textContent = it.failed;
+      it.kind.disabled = false;
+      it.swap.disabled = false;
     }
   }
-  $('done').textContent = fails ? `${fails} 個失敗，可以再按一次重傳。` : '全部完成！閱讀島約 10 分鐘內會更新。';
+  sending = false;
+  $('done').textContent = fails ? `${fails} 個失敗，原因寫在檔案下面。` : `${todo.length} 個上傳完成！閱讀島約 10 分鐘內會更新。`;
   refresh();
 });
 </script>
