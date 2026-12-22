@@ -36,9 +36,12 @@ export const PALETTE = {
 
 const GRADE_NAME = ['', '一', '二', '三', '四', '五', '六'];
 
-// 班級島的位置：依「目前年級」排，一年級在西邊，順時針繞到六年級。
+// 班級島的位置：依「目前年級」排，從西邊開始順時針繞。
 // 這是最靠近本島的位置；島長大以後會自動沿同一個方向往外移，不用改這裡
-const CLASS_SLOTS = { 1: [-5, 1], 2: [-3, -3], 3: [1, -5], 4: [5, -5], 5: [6, -1], 6: [4, 3] };
+const CLASS_SLOTS = [[-5, 1], [-3, -3], [1, -5], [5, -5], [6, -1]];
+// 離鏡頭最近、看起來最大的位置，留給累積成果最多的班級。
+// 不然件數較少的島站在這裡，會因為近大遠小，看起來反而比成果最多的島還大。
+const FRONT_SLOT = [4, 3];
 
 // 屆別島：以入學學年度為身分（PRD 決策 A2），男女人數跟著這一屆走（115 學年實際人數）
 export const COHORTS = [
@@ -191,13 +194,19 @@ export function buildIslandList(currentYear, data, reading) {
       name: `${GRADE_NAME[grade]}年甲班`, en: `GRADE ${grade} ISLAND`,
       sub: `${c.entry} 學年入學・${count} 位同學`,
       tagline: `${c.entry} 學年入學的這一屆，一起長大的島`,
-      center: CLASS_SLOTS[grade], total: stats.total, themes: stats.themes, tiles,
+      total: stats.total, themes: stats.themes, tiles,
       people: [
         { role: `${GRADE_NAME[grade]}年級導師`, name: HOMEROOM[grade], gender: 'f', tile: 0 },
         ...Array.from({ length: count }, (_, i) => ({ student: true, gender: i < c.boys ? 'm' : 'f', tile: i })),
       ],
     };
   });
+
+  // 成果最多的班級站最前面（件數一樣時年級高的優先），其他班照年級順序從左邊繞過去
+  const byGrade = [...classes].sort((a, b) => a.grade - b.grade);
+  const front = byGrade.reduce((a, b) => (b.total >= a.total ? b : a));
+  front.center = FRONT_SLOT;
+  byGrade.filter((c) => c !== front).forEach((c, i) => { c.center = CLASS_SLOTS[i]; });
 
   const [hub, campus, grad, isle] = FIXED.map((f) => {
     const stats = f.dataKey ? data[f.dataKey] : null;
