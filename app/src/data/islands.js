@@ -60,7 +60,7 @@ export const HOMEROOM = { 1: '李曉櫻', 2: '羅梅華', 3: '潘宛宜', 4: '�
 export const SUBJECT_TYPE = {
   國語: 'books', 英語: 'english', 數學: 'math', 自然: 'greenhouse', 社會: 'globe',
   藝術: 'art', 健體: 'sports', 綜合: 'campfire', 生活: 'garden', 客語: 'hakka',
-  主題活動: 'stage', 太平歲閱: 'library', 農情永續: 'farm', 智造太平: 'maker',
+  主題活動: 'stage', 太平歲閱: 'library', 農情永續: 'farm', 智造太平: 'maker', 社團: 'club',
 };
 
 // 一座島的前 7 格：中心＋外圈 6 格，依這個順序長出來；第 8 格起由 islandGrowth.js 繼續往外排

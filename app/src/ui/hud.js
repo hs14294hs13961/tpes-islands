@@ -70,6 +70,16 @@ export function createHud({ school, data, reading, residents, onGo, onTime, onTo
   const viewer = $('viewer');
   const metaOf = (r) => `${rocDate(r.date)}・${r.className}・${r.subject}`;
 
+  /** 內嵌框。YouTube 一定要知道來源網站，拿掉 referrer 會顯示「錯誤 153」不能播；其他來源照舊不透露。 */
+  function embedFrame(src, title) {
+    const el = document.createElement('iframe');
+    el.title = title;
+    el.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    el.referrerPolicy = src.startsWith('https://www.youtube.com/') ? 'strict-origin-when-cross-origin' : 'no-referrer';
+    el.src = src;
+    return el;
+  }
+
   const comments = createComments();
   function closeViewer() {
     viewer.hidden = true;
@@ -94,11 +104,7 @@ export function createHud({ school, data, reading, residents, onGo, onTime, onTo
       el.alt = r.title;
       el.referrerPolicy = 'no-referrer';
     } else {
-      el = document.createElement('iframe');
-      el.src = r.embedUrl;
-      el.title = r.title;
-      el.allow = 'autoplay; fullscreen';
-      el.referrerPolicy = 'no-referrer';
+      el = embedFrame(r.embedUrl, r.title);
     }
     $('viewer-body').replaceChildren(el);
     comments.show(r);
@@ -106,7 +112,7 @@ export function createHud({ school, data, reading, residents, onGo, onTime, onTo
   }
   // 閱讀島的文件：雲端硬碟、YouTube 在站內預覽，其他網站（得報、教材包）另開分頁
   function embedUrlOf(url) {
-    const yt = url.match(/youtube\.com\/watch\?v=([\w-]+)/)?.[1];
+    const yt = url.match(/(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([\w-]{6,20})/)?.[1];
     if (yt) return `https://www.youtube.com/embed/${yt}`;
     if (/^https:\/\/drive\.google\.com\/file\/d\//.test(url)) return url.replace(/\/(view|edit).*$/, '/preview');
     if (/^https:\/\/docs\.google\.com\/(document|presentation|spreadsheets)\//.test(url)) return url.replace(/\/(edit|view|pub).*$/, '/preview');
@@ -122,12 +128,7 @@ export function createHud({ school, data, reading, residents, onGo, onTime, onTo
     $('viewer-title').textContent = title;
     $('viewer-desc').hidden = true;
     $('viewer-open').href = url;
-    const el = document.createElement('iframe');
-    el.src = embed;
-    el.title = title;
-    el.allow = 'autoplay; fullscreen';
-    el.referrerPolicy = 'no-referrer';
-    $('viewer-body').replaceChildren(el);
+    $('viewer-body').replaceChildren(embedFrame(embed, title));
     viewer.hidden = false;
   }
   $('viewer-close').addEventListener('click', closeViewer);

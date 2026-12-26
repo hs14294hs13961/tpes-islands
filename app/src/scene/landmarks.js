@@ -222,6 +222,24 @@ export const LANDMARKS = {
     for (const x of [-1.85, 1.85]) box(g, 0.15, 2.2, 0.15, 0xe0d6c4, x, 0.6, 0.2);
   },
 
+  club(g) {
+    // 社團：紅白帳篷裡練團，外面有大鼓、球和一串彩旗
+    cyl(g, 2.1, 2.2, 0.14, 12, 0xf0dfc4, 0, 0, -0.5);
+    for (const [x, z] of [[-1.5, -1.7], [1.5, -1.7], [-1.5, 0.7], [1.5, 0.7]]) cyl(g, 0.08, 0.08, 1.9, 8, 0xfaf6ee, x, 0.14, z);
+    for (let i = 0; i < 4; i++) box(g, 0.82, 0.34, 2.7, i % 2 ? 0xfaf6ee : 0xd9483b, -1.23 + i * 0.82, 1.95, -0.5);
+    cone(g, 2.35, 1.1, 4, 0xd9483b, 0, 2.29, -0.5).rotation.y = Math.PI / 4;
+    flag(g, 2.5, 0.9, 0x5b8ac9);
+    box(g, 1.9, 1.0, 0.1, WOOD, 0, 0.5, -1.6); // 練習用的白板
+    box(g, 1.7, 0.8, 0.06, 0xfaf6ee, 0, 0.6, -1.53);
+    cyl(g, 0.5, 0.5, 0.5, 14, 0x5b8ac9, -0.75, 0.2, -0.2); // 大鼓
+    cyl(g, 0.46, 0.46, 0.06, 14, 0xfaf6ee, -0.75, 0.7, -0.2);
+    ball(g, 0.3, ORANGE, 0.55, 0.42, 0.1); // 籃球
+    ball(g, 0.22, 0xfaf6ee, 1.0, 0.36, -0.4);
+    [0xf0b429, LEAF, 0x5b8ac9, PURPLE, ORANGE].forEach((c, i) => { // 彩旗
+      box(g, 0.3, 0.3, 0.04, c, -1.2 + i * 0.6, 1.6, 0.86);
+    });
+  },
+
   gate, court, campus, campusStage, treehouse, pond, paddy, coop, readingCorner,
 
   pavilion(g) {
