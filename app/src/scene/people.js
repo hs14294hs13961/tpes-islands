@@ -167,7 +167,7 @@ export function createPeople(scene, clusters, { onTalk } = {}) {
       if (p.mixer) { // 3D 模型：走路動作淡入淡出，停下時回到站姿
         p.weight += ((moving ? 1 : 0) - p.weight) * Math.min(1, dt * 6);
         p.walk.setEffectiveWeight(p.weight);
-        p.walk.timeScale = p.speed * 0.85;
+        p.walk.timeScale = p.speed / p.stride; // 腳步快慢配合實際速度，腳才不會在地上滑
         // 骨架動作輪流隔一格畫面更新，省一半計算，走路看起來一樣
         p.lag += dt;
         if ((frame + p.phase) % 2 < 1) {
@@ -195,7 +195,7 @@ export function createPeople(scene, clusters, { onTalk } = {}) {
   function upgrade(key, model) {
     for (const p of people) {
       if (p.modelKey !== key) continue;
-      const { root, mixer, walk } = spawnCharacter(model);
+      const { root, mixer, walk, stride } = spawnCharacter(model);
       const scale = p.student ? 1.1 + rnd() * 0.12 : 1.42 + rnd() * 0.08;
       root.scale.setScalar(scale);
       root.position.copy(p.root.position);
@@ -210,7 +210,7 @@ export function createPeople(scene, clusters, { onTalk } = {}) {
       }
       scene.remove(p.root);
       scene.add(root);
-      Object.assign(p, { root, mixer, walk, weight: 0, lag: 0, height: MODEL_H * scale });
+      Object.assign(p, { root, mixer, walk, stride: stride * scale, weight: 0, lag: 0, height: MODEL_H * scale });
     }
   }
 

@@ -127,7 +127,12 @@ let showNames = true;
 let paused = false;
 
 const residents = islands.reduce((n, c) => n + (c.people || []).filter((p) => !p.guest).length, 0);
+// 3D 共讀站目前有哪幾個月的閱讀挑戰賽（讀不到就只顯示「走進共讀站」）
+let quizMonths = [];
+fetch(`${SCHOOL.mapUrl}src/data/reading-challenges/index.json`).then((r) => r.json()).then((d) => { quizMonths = d.challenges || []; }).catch(() => {});
 const hud = createHud({
+  playQuiz: (id) => games.open(id ? { room: 'reading', quiz: id } : { room: 'reading' }),
+  quizMonths: () => quizMonths,
   school: SCHOOL,
   data,
   reading,

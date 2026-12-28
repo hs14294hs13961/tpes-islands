@@ -12,7 +12,7 @@ function rocDate(iso) {
   return `${y - 1911}/${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}`;
 }
 
-export function createHud({ school, data, reading, residents, onGo, onTime, onToggle, onHome, onBird, onButler, getSocial }) {
+export function createHud({ school, data, reading, residents, onGo, onTime, onToggle, onHome, onBird, onButler, getSocial, playQuiz, quizMonths }) {
   $('brand-sub').textContent = data.source === 'demo'
     ? `備份資料・成果截至 ${rocDate(data.asOf)}`
     : `即時・${rocDate(data.asOf)} 更新`;
@@ -176,6 +176,8 @@ export function createHud({ school, data, reading, residents, onGo, onTime, onTo
     recordCard,
     onGoTile: (index) => onGo('reading', index),
     getSocial,
+    playQuiz,
+    quizMonths,
   });
   function qNote({ face, text }) {
     $('info-q-face').src = `./public/qchick/${face}.png`;

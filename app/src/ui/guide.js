@@ -117,6 +117,7 @@ export function createGuide({ dialog, qchick, hud, data, reading, clusters, pick
     say(LINES.games, [
       { label: `🍂 叔公的吹落葉${done('uncle-toolbox')}`, run: () => playGame('leaves') },
       { label: `🏃 運動會接力賽${done('relay-baton')}`, run: () => playGame('relay') },
+      { label: '📚 閱讀挑戰賽', run: () => playGame({ room: 'reading' }) },
       { label: `🐱 幫校長找太平Q喵${done('principal-key')}`, run: () => { pick({ cluster: byId('hub') }); say(LINES.gameCat); } },
       { label: '先不玩' },
     ]);

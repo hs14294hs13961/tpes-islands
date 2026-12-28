@@ -21,7 +21,7 @@ function monthStatus(m) {
 }
 
 /** 回傳 render(cluster, tile)，把內容畫進 root。 */
-export function createReadingPanel({ root, reading, openDoc, recordCard, onGoTile, getSocial }) {
+export function createReadingPanel({ root, reading, openDoc, recordCard, onGoTile, getSocial, playQuiz, quizMonths = () => [] }) {
   let monthIndex = reading.current;
   let grade = 0;
   let current = null;
@@ -80,18 +80,24 @@ export function createReadingPanel({ root, reading, openDoc, recordCard, onGoTil
       box.append(el('h3', 'read-theme', m.theme));
       box.append(el('p', 'read-dates', `展期 ${fmt(m.start)}～${fmt(m.end)}`));
       box.append(el('p', 'read-blurb', m.blurb));
-      const docs = [['三折頁', m.links?.trifold], ['書單', m.links?.booklist], ['全校成果月報', m.links?.report], ['開閉幕簡報', m.links?.slides]];
-      docs.filter(([, u]) => u).forEach(([n, u]) => box.append(row(n, `${m.month} 月主題書展`, { url: u })));
-      (m.extras || []).forEach((x) => box.append(row(x.name, '延伸資源', { url: x.url })));
-      const go = (name, sub, index) => {
+      const go = (name, sub, target) => {
         const b = el('button', 'read-row');
         b.type = 'button';
         const body = el('span', 'read-row-body');
         body.append(el('span', 'read-row-title', name), el('span', 'read-row-meta', sub));
         b.append(body, el('span', 'read-go', '›'));
-        b.addEventListener('click', () => onGoTile(index));
+        b.addEventListener('click', () => (typeof target === 'function' ? target() : onGoTile(target)));
         box.append(b);
       };
+      if (playQuiz) {
+        // 3D 校園共讀站有這個月的題目就直接打開，沒有就先走進共讀站玩其他月份
+        const id = `${m.end.slice(0, 4)}-${String(m.month).padStart(2, '0')}`;
+        if (quizMonths().includes(id)) go('🏆 玩閱讀挑戰賽', `到 3D 共讀站挑戰「${m.theme}」`, () => playQuiz(id));
+        else go('📚 走進 3D 共讀站', '玩每個月的閱讀挑戰賽', () => playQuiz());
+      }
+      const docs = [['三折頁', m.links?.trifold], ['書單', m.links?.booklist], ['全校成果月報', m.links?.report], ['開閉幕簡報', m.links?.slides]];
+      docs.filter(([, u]) => u).forEach(([n, u]) => box.append(row(n, `${m.month} 月主題書展`, { url: u })));
+      (m.extras || []).forEach((x) => box.append(row(x.name, '延伸資源', { url: x.url })));
       box.append(el('p', 'read-sub', '這個月可以做什麼'));
       go('看書單', `${m.books.filter((b) => b.required).length} 本必讀、${m.books.filter((b) => !b.required).length} 本選讀`, 1);
       go('想一想問題卡', '每個年級兩題，答案投進圖書館摸彩箱', 2);
